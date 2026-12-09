@@ -81,17 +81,14 @@ try { user = JSON.parse(store.get('sc.user') || 'null'); } catch (e) { user = nu
 
 async function api(action, payload) {
   let j;
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 15000); // Timeout 15 detik
-
   try {
     const r = await fetch(API, { 
       method: 'POST', 
-      signal: controller.signal,
+      mode: 'cors', // Paksa mode CORS
+      redirect: 'follow', // Ikuti redirect jika ada
       headers: { 'Content-Type': 'text/plain;charset=utf-8' }, 
       body: JSON.stringify({ token: token, action: action, payload: payload || {} }) 
     });
-    clearTimeout(timeoutId);
     
     const text = await r.text();
     try {
@@ -100,10 +97,7 @@ async function api(action, payload) {
       throw new Error('Respons bukan JSON. Pastikan Deploy Web App diatur ke "Anyone" (Siapa saja).');
     }
   } catch (e) { 
-    clearTimeout(timeoutId);
-    let msg = e.message;
-    if (e.name === 'AbortError') msg = 'Waktu habis. Sinyal internet lemah atau server lambat.';
-    const x = new Error(msg); 
+    const x = new Error(e.message); 
     x.code = 'NET'; 
     throw x; 
   }
