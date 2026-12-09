@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pemindai SENTRA CIBIONE</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.45 system-ui,Arial,sans-serif;background:#f2f5f9;color:#13233a}
+header{background:#0a2547;color:#fff;padding:12px 16px;display:flex;justify-content:space-between;align-items:center}
+header b{font-size:16px}
+header button{background:none;border:1px solid #5d7aa6;color:#fff;border-radius:8px;padding:6px 10px;cursor:pointer}
+main{max-width:640px;margin:0 auto;padding:14px}
+.card{background:#fff;border:1px solid #dde5ef;border-radius:12px;padding:14px;margin-bottom:12px}
+label{display:block;font-weight:600;font-size:13px;margin:8px 0 4px}
+input,select{width:100%;height:44px;border:1px solid #cdd7e4;border-radius:9px;padding:0 12px;font:inherit;background:#fff}
+.b{height:44px;border:0;border-radius:9px;background:#0f3563;color:#fff;font:600 15px system-ui;padding:0 16px;cursor:pointer}
+.b.alt{background:#fff;color:#0f3563;border:1px solid #cdd7e4}
+.b:disabled{opacity:.5}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1;min-width:110px}
+.modes button{height:42px;border:1px solid #cdd7e4;background:#fff;border-radius:9px;font:600 14px system-ui;cursor:pointer}
+.modes button.on{background:#0f3563;color:#fff;border-color:#0f3563}
+#reader{width:100%;background:#000;border-radius:10px;overflow:hidden;min-height:220px}
+#last{border-radius:12px;padding:14px;background:#eef2f8;font-size:16px;min-height:64px}
+#last.ok{background:#dff1e5;color:#164a2b}#last.bad{background:#fbe3e1;color:#7d1f19}
+.li{display:flex;gap:10px;padding:8px 0;border-bottom:1px solid #eaeff6;font-size:14px}
+.li:last-child{border:0}.dot{width:12px;height:12px;border-radius:50%;margin-top:5px;flex:none;background:#8b99ad}
+.dot.ok{background:#2f7d4f}.dot.bad{background:#d6453d}
+.muted{color:#5b6b82;font-size:13px}.err{color:#a3271f;font-size:14px;margin-top:8px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><b>SENTRA CIBIONE · Pemindai</b><button id="bOut" hidden>Keluar</button></header>
+<main>
+  <form id="login" class="card">
+    <h3 style="margin:0 0 6px">Masuk</h3>
+    <label for="u">Username</label><input id="u" autocomplete="username" autocapitalize="none">
+    <label for="p">Password</label><input id="p" type="password" autocomplete="current-password">
+    <div id="lerr" class="err" hidden></div>
+    <button class="b" style="width:100%;margin-top:12px" id="lbtn">Masuk</button>
+  </form>
+
+  <div id="app" hidden>
+    <div class="card">
+      <div class="modes row" id="modes"></div>
+      <div id="opt" style="margin-top:8px"></div>
+    </div>
+    <div class="card">
+      <div id="reader"></div>
+      <div class="row" style="margin-top:10px">
+        <button class="b" id="bCam">Mulai kamera</button>
+      </div>
+      <label for="key">Alat scanner USB/Bluetooth atau ketik kode</label>
+      <input id="key" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Klik di sini lalu tembak kartu">
+    </div>
+    <div id="last">Hasil scan terakhir tampil di sini.</div>
+    <div class="card" style="margin-top:12px">
+      <div class="muted" id="stat">0 berhasil · 0 ganda · 0 gagal</div>
+      <div id="log"></div>
+    </div>
+  </div>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<script>
+const API = 'https://script.google.com/macros/s/AKfycbxXz10cbmTubXnZ-x20xT8Gf7HcCmqLwYyq1qJsg8RLtMx-F2hnt6Hj9_koQVsA2sfKMQ/exec';          // <- tempel URL web app berakhiran /exec
+
+const CODE_RE = /^CBN-([0-9A-Za-z]{3,20})-[0-9A-Fa-f]{8}$/;
+const IBADAH = ['Sholat Dhuha', 'Sholat Dzuhur', 'Sholat Ashar', 'Tadarus Al-Quran', 'Kultum/Kajian', 'Lainnya'];
+const MODES = [['presensi', 'Presensi'], ['pelanggaran', 'Pelanggaran'], ['prestasi', 'Prestasi'], ['ibadah', 'Ibadah']];
+const MAX_BATCH = 40, FLUSH_MS = 700, DUP_MS = 60000;
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} }, del: k => { try { localStorage.removeItem(k); } catch (e) {} } };
+
+let token = store.get('sc.tok') || '', user = null, mode = 'presensi', kat = '', jns = '', mpel = [];
+let scanner = null, scanning = false, flushing = false, timer = null, uid = 0, audio = null, wake = null;
+let queue = [], seen = {}, notice = {}, log = [], stat = { ok: 0, dup: 0, err: 0 };
+try { user = JSON.parse(store.get('sc.user') || 'null'); } catch (e) { user = null; }
+
+async function api(action, payload) {
+  let j;
+  try {
+    const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ token: token, action: action, payload: payload || {} }) });
+    j = await r.json();
+  } catch (e) { const x = new Error('Tidak bisa terhubung ke server. Periksa internet dan URL /exec.'); x.code = 'NET'; throw x; }
+  if (j.ok) return j.data;
+  if (j.code === 'AUTH') signOut(true);
+  const x = new Error(j.error || 'Gagal'); x.code = j.code; throw x;
+}
+const canPel = () => user && ['admin', 'komdisguru', 'komdissiswa'].indexOf(user.roleKey) >= 0;
+const clock = () => new Date().toTimeString().slice(0, 8);
+
+function beep(ok) {
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    const o = audio.createOscillator(), g = audio.createGain(), d = ok ? 0.09 : 0.25;
+    o.connect(g); g.connect(audio.destination); o.frequency.value = ok ? 880 : 300;
+    g.gain.setValueAtTime(0.12, audio.currentTime); g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + d);
+    o.start(); o.stop(audio.currentTime + d + 0.01);
+  } catch (e) {}
+}
+
+/* ---------- login / keluar ---------- */
+function showApp() {
+  $('#login').hidden = true; $('#app').hidden = false; $('#bOut').hidden = false;
+  if (!canPel() && (mode === 'pelanggaran' || mode === 'prestasi')) mode = 'presensi';
+  drawModes(); drawOpt(); drawLog();
+}
+function signOut(silent) {
+  stopCam(); token = ''; user = null; store.del('sc.tok'); store.del('sc.user');
+  $('#app').hidden = true; $('#bOut').hidden = true; $('#login').hidden = false;
+  if (silent) { const e = $('#lerr'); e.hidden = false; e.textContent = 'Sesi berakhir. Silakan masuk kembali.'; }
+}
+$('#bOut').onclick = () => { api('logout').catch(() => {}); signOut(); };
+$('#login').addEventListener('submit', async e => {
+  e.preventDefault();
+  const btn = $('#lbtn'), err = $('#lerr'); err.hidden = true; btn.disabled = true; btn.textContent = 'Memproses…';
+  try {
+    token = '';
+    const r = await api('login', { username: $('#u').value.trim(), password: $('#p').value });
+    token = r.token; user = r.user; store.set('sc.tok', token); store.set('sc.user', JSON.stringify(user));
+    $('#p').value = ''; showApp();
+  } catch (x) { err.hidden = false; err.textContent = x.message; }
+  finally { btn.disabled = false; btn.textContent = 'Masuk'; }
+});
+
+/* ---------- mode ---------- */
+function drawModes() {
+  $('#modes').innerHTML = MODES.filter(m => canPel() || (m[0] !== 'pelanggaran' && m[0] !== 'prestasi'))
+    .map(m => '<button data-m="' + m[0] + '" class="' + (mode === m[0] ? 'on' : '') + '">' + m[1] + '</button>').join('');
+}
+$('#modes').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  mode = b.dataset.m; kat = ''; jns = ''; drawModes(); drawOpt();
+});
+async function drawOpt() {
+  const box = $('#opt');
+  if (mode === 'pelanggaran' || mode === 'prestasi') {
+    if (!mpel.length) { try { mpel = await api('pelanggaran.master.list'); } catch (e) { box.innerHTML = '<div class="err">' + esc(e.message) + '</div>'; return; } }
+    const tipe = mode === 'pelanggaran' ? 'Pelanggaran' : 'Prestasi';
+    box.innerHTML = '<label>Kategori</label><select id="sel"><option value="">Pilih kategori…</option>'
+      + mpel.filter(m => m[4] === tipe).map(m => '<option value="' + esc(m[0]) + '">' + esc(m[1]) + ' (' + m[3] + ' poin)</option>').join('') + '</select>';
+    $('#sel').onchange = e => { kat = e.target.value; };
+  } else if (mode === 'ibadah') {
+    box.innerHTML = '<label>Jenis ibadah</label><select id="sel"><option value="">Pilih jenis…</option>' + IBADAH.map(x => '<option>' + x + '</option>').join('') + '</select>';
+    $('#sel').onchange = e => { jns = e.target.value; };
+  } else {
+    box.innerHTML = '<div class="muted">Setelah bel masuk siswa dicatat Terlambat. Sebelumnya dianggap hadir (tidak dicatat).</div>';
+  }
+}
+
+/* ---------- kamera ---------- */
+async function startCam() {
+  const b = $('#bCam'); b.disabled = true; b.textContent = 'Memuat…';
+  try {
+    scanner = new Html5Qrcode('reader', { formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE], experimentalFeatures: { useBarCodeDetectorIfSupported: true }, verbose: false });
+    await scanner.start({ facingMode: 'environment' }, { fps: 15, disableFlip: true, aspectRatio: 1,
+      qrbox: (w, h) => { const s = Math.floor(Math.min(w, h) * 0.75); return { width: s, height: s }; } }, onCode, () => {});
+    scanning = true; b.textContent = 'Hentikan kamera';
+    try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}
+  } catch (err) {
+    scanner = null; b.textContent = 'Coba lagi';
+    alert('Kamera tidak bisa dibuka. Ketuk ikon gembok/pengaturan di address bar, izinkan Kamera untuk situs ini, lalu muat ulang.\n\n' + (err.message || err));
+  }
+  b.disabled = false;
+}
+async function stopCam() {
+  if (scanner) { try { if (scanning) await scanner.stop(); scanner.clear(); } catch (e) {} scanner = null; }
+  scanning = false; try { if (wake) wake.release(); } catch (e) {} wake = null;
+  const b = $('#bCam'); if (b) b.textContent = 'Mulai kamera';
+}
+$('#bCam').onclick = () => (scanning ? stopCam() : startCam());
+$('#key').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); onCode(e.target.value); e.target.value = ''; } });
+
+/* ---------- antrean ---------- */
+function onCode(text) {
+  text = String(text || '').trim(); if (!text || !user) return;
+  const m = CODE_RE.exec(text), now = Date.now();
+  if (!m) { if (now - (notice[text] || 0) > 3000) { notice[text] = now; beep(false); addLog({ ok: false, nama: 'QR tidak valid', status: 'Bukan kartu SENTRA CIBIONE' }); } return; }
+  if ((mode === 'pelanggaran' || mode === 'prestasi') && !kat) return alert('Pilih kategori terlebih dahulu.');
+  if (mode === 'ibadah' && !jns) return alert('Pilih jenis ibadah terlebih dahulu.');
+  const key = mode + '|' + (kat || jns) + '|' + m[1];
+  if (seen[key] && now - seen[key] < DUP_MS) {
+    if (now - (notice[key] || 0) > 5000) { notice[key] = now; addLog({ ok: true, dup: true, nama: 'NISN ' + m[1], status: 'Sudah discan barusan' }); }
+    return;
+  }
+  seen[key] = notice[key] = now;
+  const l = addLog({ ok: null, nama: 'NISN ' + m[1], status: 'Mengirim…' });
+  queue.push({ id: l.id, key: key, code: text, mode: mode, kategori: kat, jenis: jns, tries: 0 });
+  beep(true); if (navigator.vibrate) navigator.vibrate(60);
+  if (queue.length >= MAX_BATCH) flush(); else { clearTimeout(timer); timer = setTimeout(flush, FLUSH_MS); }
+}
+function addLog(o) { const l = Object.assign({ id: ++uid, time: clock(), kelas: '' }, o); log.unshift(l); if (log.length > 100) log.length = 100; paint(l); drawLog(); return l; }
+async function flush() {
+  clearTimeout(timer);
+  if (flushing || !queue.length) return;
+  flushing = true;
+  const batch = queue.splice(0, MAX_BATCH);
+  try {
+    const r = await api('scan.batch', { items: batch.map(b => ({ code: b.code, mode: b.mode, kategori: b.kategori, jenis: b.jenis })) });
+    batch.forEach((b, i) => apply(b, (r.results || [])[i] || { ok: false, msg: 'Tidak ada respons server.' }));
+  } catch (e) {
+    batch.slice().reverse().forEach(b => { if (e.code === 'NET' && ++b.tries <= 3) queue.unshift(b); else apply(b, { ok: false, msg: e.message }); });
+  } finally { flushing = false; if (queue.length) timer = setTimeout(flush, queue[0].tries ? 3000 : 200); }
+}
+function apply(b, r) {
+  const l = log.find(x => x.id === b.id); if (!l) return;
+  if (r.nama) l.nama = r.nama; if (r.kelas) l.kelas = r.kelas;
+  l.ok = !!r.ok; l.status = r.msg || (r.ok ? 'Tersimpan' : 'Gagal');
+  if (r.ok) { if (r.dup) stat.dup++; else stat.ok++; } else { stat.err++; delete seen[b.key]; beep(false); }
+  paint(l); drawLog();
+}
+function paint(l) {
+  const e = $('#last'); e.className = l.ok === false ? 'bad' : l.ok === true ? 'ok' : '';
+  e.innerHTML = '<b style="font-size:18px">' + esc(l.nama) + '</b>' + (l.kelas ? ' · ' + esc(l.kelas) : '') + '<br><span>' + esc(l.status) + '</span>';
+}
+function drawLog() {
+  $('#stat').textContent = stat.ok + ' berhasil · ' + stat.dup + ' ganda · ' + stat.err + ' gagal';
+  $('#log').innerHTML = log.slice(0, 30).map(l => '<div class="li"><span class="dot ' + (l.ok === false ? 'bad' : l.ok ? 'ok' : '') + '"></span><div style="flex:1"><b>' + esc(l.nama) + '</b>'
+    + (l.kelas ? ' <span class="muted">' + esc(l.kelas) + '</span>' : '') + '<br><span class="muted">' + esc(l.status) + '</span></div><span class="muted">' + esc(l.time) + '</span></div>').join('');
+}
+window.addEventListener('pagehide', () => { if (queue.length) flush(); });
+
+if (token && user) showApp();
+</script>
+</body>
+</html>
