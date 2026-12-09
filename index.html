@@ -64,7 +64,8 @@ input,select{width:100%;height:44px;border:1px solid #cdd7e4;border-radius:9px;p
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
 <script>
-const API = 'https://script.google.com/macros/s/AKfycbxXz10cbmTubXnZ-x20xT8Gf7HcCmqLwYyq1qJsg8RLtMx-F2hnt6Hj9_koQVsA2sfKMQ/exec';          // <- tempel URL web app berakhiran /exec
+// PASTIKAN URL DI BAWAH INI ADALAH URL TERBARU ANDA (yang berakhiran /exec)
+const API = 'https://script.google.com/macros/s/AKfycbxXz10cbmTubXnZ-x20xT8Gf7HcCmqLwYyq1qJsg8RLtMx-F2hnt6Hj9_koQVsA2sfKMQ/exec';
 
 const CODE_RE = /^CBN-([0-9A-Za-z]{3,20})-[0-9A-Fa-f]{8}$/;
 const IBADAH = ['Sholat Dhuha', 'Sholat Dzuhur', 'Sholat Ashar', 'Tadarus Al-Quran', 'Kultum/Kajian', 'Lainnya'];
@@ -83,8 +84,21 @@ async function api(action, payload) {
   let j;
   try {
     const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ token: token, action: action, payload: payload || {} }) });
-    j = await r.json();
-  } catch (e) { const x = new Error('Gagal: ' + (e && e.message ? e.message : e) + ' | URL: ' + String(API).slice(0, 70); x.code = 'NET'; throw x; }
+    
+    // Cek jika Google memblokir dan mengembalikan halaman login (HTML)
+    const text = await r.text();
+    try {
+      j = JSON.parse(text);
+    } catch(err) {
+      throw new Error('Respons server tidak valid. Pastikan Web App di-deploy dengan akses "Anyone" (Siapa saja), bukan "Anyone with Google account".');
+    }
+
+  } catch (e) { 
+    const x = new Error(e.message || 'Koneksi terputus.'); 
+    x.code = 'NET'; 
+    throw x; 
+  }
+  
   if (j.ok) return j.data;
   if (j.code === 'AUTH') signOut(true);
   const x = new Error(j.error || 'Gagal'); x.code = j.code; throw x;
@@ -122,7 +136,11 @@ $('#login').addEventListener('submit', async e => {
     const r = await api('login', { username: $('#u').value.trim(), password: $('#p').value });
     token = r.token; user = r.user; store.set('sc.tok', token); store.set('sc.user', JSON.stringify(user));
     $('#p').value = ''; showApp();
-  } catch (x) { err.hidden = false; err.textContent = x.message; }
+  } catch (x) { 
+    err.hidden = false; 
+    err.textContent = x.message; 
+    alert('Login Gagal: ' + x.message); // Munculkan pop-up agar jelas
+  }
   finally { btn.disabled = false; btn.textContent = 'Masuk'; }
 });
 
