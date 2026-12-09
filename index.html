@@ -84,7 +84,7 @@ async function api(action, payload) {
   try {
     const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ token: token, action: action, payload: payload || {} }) });
     j = await r.json();
-  } catch (e) { const x = new Error('Tidak bisa terhubung ke server. Periksa internet dan URL /exec.'); x.code = 'NET'; throw x; }
+  } catch (e) { const x = new Error('Gagal: ' + (e && e.message ? e.message : e) + ' | URL: ' + String(API).slice(0, 70); x.code = 'NET'; throw x; }
   if (j.ok) return j.data;
   if (j.code === 'AUTH') signOut(true);
   const x = new Error(j.error || 'Gagal'); x.code = j.code; throw x;
