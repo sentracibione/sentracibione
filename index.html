@@ -15,7 +15,6 @@ main{max-width:640px;margin:0 auto;padding:14px}
 label{display:block;font-weight:600;font-size:13px;margin:8px 0 4px}
 input,select{width:100%;height:44px;border:1px solid #cdd7e4;border-radius:9px;padding:0 12px;font:inherit;background:#fff}
 .b{height:44px;border:0;border-radius:9px;background:#0f3563;color:#fff;font:600 15px system-ui;padding:0 16px;cursor:pointer}
-.b.alt{background:#fff;color:#0f3563;border:1px solid #cdd7e4}
 .b:disabled{opacity:.5}
 .row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1;min-width:110px}
 .modes button{height:42px;border:1px solid #cdd7e4;background:#fff;border-radius:9px;font:600 14px system-ui;cursor:pointer}
@@ -38,7 +37,7 @@ input,select{width:100%;height:44px;border:1px solid #cdd7e4;border-radius:9px;p
     <label for="u">Username</label><input id="u" autocomplete="username" autocapitalize="none">
     <label for="p">Password</label><input id="p" type="password" autocomplete="current-password">
     <div id="lerr" class="err" hidden></div>
-    <button class="b" style="width:100%;margin-top:12px" id="lbtn">Masuk</button>
+    <button class="b" style="width:100%;margin-top:12px" id="lbtn" type="submit">Masuk</button>
   </form>
 
   <div id="app" hidden>
@@ -49,7 +48,7 @@ input,select{width:100%;height:44px;border:1px solid #cdd7e4;border-radius:9px;p
     <div class="card">
       <div id="reader"></div>
       <div class="row" style="margin-top:10px">
-        <button class="b" id="bCam">Mulai kamera</button>
+        <button class="b" id="bCam" type="button">Mulai kamera</button>
       </div>
       <label for="key">Alat scanner USB/Bluetooth atau ketik kode</label>
       <input id="key" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Klik di sini lalu tembak kartu">
@@ -64,7 +63,7 @@ input,select{width:100%;height:44px;border:1px solid #cdd7e4;border-radius:9px;p
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
 <script>
-// PASTIKAN URL DI BAWAH INI ADALAH URL TERBARU ANDA (yang berakhiran /exec)
+// PASTIKAN URL DI BAWAH INI ADALAH URL TERBARU (berakhiran /exec)
 const API = 'https://script.google.com/macros/s/AKfycbxXz10cbmTubXnZ-x20xT8Gf7HcCmqLwYyq1qJsg8RLtMx-F2hnt6Hj9_koQVsA2sfKMQ/exec';
 
 const CODE_RE = /^CBN-([0-9A-Za-z]{3,20})-[0-9A-Fa-f]{8}$/;
@@ -82,19 +81,29 @@ try { user = JSON.parse(store.get('sc.user') || 'null'); } catch (e) { user = nu
 
 async function api(action, payload) {
   let j;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 15000); // Timeout 15 detik
+
   try {
-    const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ token: token, action: action, payload: payload || {} }) });
+    const r = await fetch(API, { 
+      method: 'POST', 
+      signal: controller.signal,
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' }, 
+      body: JSON.stringify({ token: token, action: action, payload: payload || {} }) 
+    });
+    clearTimeout(timeoutId);
     
-    // Cek jika Google memblokir dan mengembalikan halaman login (HTML)
     const text = await r.text();
     try {
       j = JSON.parse(text);
     } catch(err) {
-      throw new Error('Respons server tidak valid. Pastikan Web App di-deploy dengan akses "Anyone" (Siapa saja), bukan "Anyone with Google account".');
+      throw new Error('Respons bukan JSON. Pastikan Deploy Web App diatur ke "Anyone" (Siapa saja).');
     }
-
   } catch (e) { 
-    const x = new Error(e.message || 'Koneksi terputus.'); 
+    clearTimeout(timeoutId);
+    let msg = e.message;
+    if (e.name === 'AbortError') msg = 'Waktu habis. Sinyal internet lemah atau server lambat.';
+    const x = new Error(msg); 
     x.code = 'NET'; 
     throw x; 
   }
@@ -103,6 +112,7 @@ async function api(action, payload) {
   if (j.code === 'AUTH') signOut(true);
   const x = new Error(j.error || 'Gagal'); x.code = j.code; throw x;
 }
+
 const canPel = () => user && ['admin', 'komdisguru', 'komdissiswa'].indexOf(user.roleKey) >= 0;
 const clock = () => new Date().toTimeString().slice(0, 8);
 
@@ -130,7 +140,11 @@ function signOut(silent) {
 $('#bOut').onclick = () => { api('logout').catch(() => {}); signOut(); };
 $('#login').addEventListener('submit', async e => {
   e.preventDefault();
-  const btn = $('#lbtn'), err = $('#lerr'); err.hidden = true; btn.disabled = true; btn.textContent = 'Memproses…';
+  const btn = $('#lbtn'), err = $('#lerr'); 
+  err.hidden = true; 
+  btn.disabled = true; 
+  btn.textContent = 'Menghubungi Google...'; // <-- Tombol langsung berubah saat diklik
+  
   try {
     token = '';
     const r = await api('login', { username: $('#u').value.trim(), password: $('#p').value });
@@ -138,16 +152,18 @@ $('#login').addEventListener('submit', async e => {
     $('#p').value = ''; showApp();
   } catch (x) { 
     err.hidden = false; 
-    err.textContent = x.message; 
-    alert('Login Gagal: ' + x.message); // Munculkan pop-up agar jelas
+    err.textContent = 'Error: ' + x.message; 
+    // Jangan pakai alert(), karena beberapa browser memblokir alert saat proses async
+  } finally { 
+    btn.disabled = false; 
+    btn.textContent = 'Masuk'; 
   }
-  finally { btn.disabled = false; btn.textContent = 'Masuk'; }
 });
 
 /* ---------- mode ---------- */
 function drawModes() {
   $('#modes').innerHTML = MODES.filter(m => canPel() || (m[0] !== 'pelanggaran' && m[0] !== 'prestasi'))
-    .map(m => '<button data-m="' + m[0] + '" class="' + (mode === m[0] ? 'on' : '') + '">' + m[1] + '</button>').join('');
+    .map(m => '<button type="button" data-m="' + m[0] + '" class="' + (mode === m[0] ? 'on' : '') + '">' + m[1] + '</button>').join('');
 }
 $('#modes').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
