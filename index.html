@@ -211,11 +211,11 @@ function onCode(text) {
   if (mode === 'ibadah' && !jns) return alert('Pilih jenis ibadah terlebih dahulu.');
   const key = mode + '|' + (kat || jns) + '|' + m[1];
   if (seen[key] && now - seen[key] < DUP_MS) {
-    if (now - (notice[key] || 0) > 5000) { notice[key] = now; addLog({ ok: true, dup: true, nama: 'NISN ' + m[1], status: 'Sudah discan barusan' }); }
+    if (now - (notice[key] || 0) > 5000) { notice[key] = now; addLog({ ok: true, dup: true, nama: 'NIS ' + m[1], status: 'Sudah discan barusan' }); }
     return;
   }
   seen[key] = notice[key] = now;
-  const l = addLog({ ok: null, nama: 'NISN ' + m[1], status: 'Mengirim…' });
+  const l = addLog({ ok: null, nama: 'NIS ' + m[1], status: 'Mengirim…' });
   queue.push({ id: l.id, key: key, code: text, mode: mode, kategori: kat, jenis: jns, tries: 0 });
   beep(true); if (navigator.vibrate) navigator.vibrate(60);
   if (queue.length >= MAX_BATCH) flush(); else { clearTimeout(timer); timer = setTimeout(flush, FLUSH_MS); }
