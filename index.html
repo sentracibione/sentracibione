@@ -74,7 +74,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} }, del: k => { try { localStorage.removeItem(k); } catch (e) {} } };
 
-let token = store.get('sc.tok') || '', user = null, mode = 'presensi', kat = '', jns = '', mpel = [];
+let ibList = null;let token = store.get('sc.tok') || '', user = null, mode = 'presensi', kat = '', jns = '', mpel = [];
 let scanner = null, scanning = false, flushing = false, timer = null, uid = 0, audio = null, wake = null;
 let queue = [], seen = {}, notice = {}, log = [], stat = { ok: 0, dup: 0, err: 0 };
 try { user = JSON.parse(store.get('sc.user') || 'null'); } catch (e) { user = null; }
@@ -166,13 +166,13 @@ $('#modes').addEventListener('click', e => {
 async function drawOpt() {
   const box = $('#opt');
   if (mode === 'pelanggaran' || mode === 'prestasi') {
-    if (!mpel.length) { try { mpel = await api('pelanggaran.master.list'); } catch (e) { box.innerHTML = '<div class="err">' + esc(e.message) + '</div>'; return; } }
+    if (!mpel.length) { try { mpel = await api('pelanggaran.master.list', 'ibadah.jenis'); } catch (e) { box.innerHTML = '<div class="err">' + esc(e.message) + '</div>'; return; } }
     const tipe = mode === 'pelanggaran' ? 'Pelanggaran' : 'Prestasi';
     box.innerHTML = '<label>Kategori</label><select id="sel"><option value="">Pilih kategori…</option>'
       + mpel.filter(m => m[4] === tipe).map(m => '<option value="' + esc(m[0]) + '">' + esc(m[1]) + ' (' + m[3] + ' poin)</option>').join('') + '</select>';
     $('#sel').onchange = e => { kat = e.target.value; };
-  } else if (mode === 'ibadah') {
-    box.innerHTML = '<label>Jenis ibadah</label><select id="sel"><option value="">Pilih jenis…</option>' + IBADAH.map(x => '<option>' + x + '</option>').join('') + '</select>';
+  } else if (mode === 'ibadah') { if (!ibList) { try { ibList = await api('ibadah.jenis'); } catch (e) { ibList = IBADAH; } }
+    box.innerHTML = '<label>Jenis ibadah</label><select id="sel"><option value="">Pilih jenis…</option>' + ibList.map(x => '<option>' + esc(x) + '</option>').join('') + '</select>';
     $('#sel').onchange = e => { jns = e.target.value; };
   } else {
     box.innerHTML = '<div class="muted">Setelah bel masuk siswa dicatat Terlambat. Sebelumnya dianggap hadir (tidak dicatat).</div>';
